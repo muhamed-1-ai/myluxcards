@@ -75,6 +75,14 @@ export const SOCIAL_LINK_DEFINITIONS: Record<string, SocialLinkTypeDefinition> =
     defaultLabel: "Twitter",
     placeholder: "https://twitter.com/yourname",
   },
+  "WhatsApp Group": {
+    key: "WhatsApp Group",
+    label: "WhatsApp Group",
+    brand: "whatsapp",
+    defaultLabel: "Join WhatsApp Group",
+    placeholder: "https://chat.whatsapp.com/INVITE_CODE",
+    hint: "Share an invite link to your WhatsApp group (e.g. https://chat.whatsapp.com/INVITE_CODE)",
+  },
   "Google Business": {
     key: "Google Business",
     label: "Google Business",
@@ -112,6 +120,7 @@ export const ORDERED_LINK_TYPES = [
   "YouTube",
   "LinkedIn",
   "Twitter",
+  "WhatsApp Group",
   "Google Business",
   "Google Maps",
   "Google Reviews",
@@ -210,6 +219,20 @@ export function extractRecognizableHandleOrDestination(
       return `LinkedIn ${index + 1}`;
     }
 
+    if (type === "WhatsApp Group") {
+      try {
+        const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+        const parsed = new URL(candidate);
+        const segments = parsed.pathname.split("/").filter(Boolean);
+        const code = segments.length === 2 && segments[0].toLowerCase() === "invite" ? segments[1] : segments[0];
+        if (code) {
+          const short = code.length > 12 ? `${code.slice(0, 10)}…` : code;
+          return `Group (${short})`;
+        }
+      } catch {}
+      return `WhatsApp Group ${index + 1}`;
+    }
+
     if (type === "Website") {
       const cleanHost = host.replace(/^www\./i, "");
       return cleanHost || `Website ${index + 1}`;
@@ -238,6 +261,82 @@ export function extractRecognizableHandleOrDestination(
 }
 
 /**
+ * Strict validator for WhatsApp group invite URLs:
+ * - HTTPS only
+ * - Exact hostname chat.whatsapp.com (case-insensitive)
+ * - Non-empty invitation path code (e.g. /INVITE_CODE or /invite/INVITE_CODE)
+ * - Rejects embedded credentials (@), lookalike domains, non-standard ports
+ * - Invitation code length 3 to 64 alphanumeric / underscore / hyphen
+ */
+export function isValidWhatsAppGroupUrl(urlOrHandle: string): boolean {
+  if (!urlOrHandle || typeof urlOrHandle !== "string") return false;
+  const trimmed = urlOrHandle.trim();
+  if (!trimmed) return false;
+
+  // Reject embedded credentials
+  if (trimmed.includes("@")) return false;
+
+  // Reject plain http:
+  if (/^http:\/\//i.test(trimmed)) return false;
+
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== "443") return false;
+
+    // Exact hostname chat.whatsapp.com
+    const host = parsed.hostname.toLowerCase();
+    if (host !== "chat.whatsapp.com") return false;
+
+    // Path check: must have invitation code
+    const segments = parsed.pathname.split("/").filter(Boolean);
+    let code = "";
+    if (segments.length === 1) {
+      if (segments[0].toLowerCase() === "invite") return false;
+      code = segments[0];
+    } else if (segments.length === 2 && segments[0].toLowerCase() === "invite") {
+      code = segments[1];
+    } else {
+      return false;
+    }
+
+    // Code must be alphanumeric, hyphen, or underscore, length 3-64
+    if (!code || !/^[a-zA-Z0-9_-]{3,64}$/.test(code)) {
+      return false;
+    }
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Normalizes a WhatsApp group invite URL:
+ * - Ensures https://chat.whatsapp.com/INVITE_CODE
+ * - Preserves the exact case of the invitation code
+ * - Preserves valid query parameters
+ */
+export function normalizeWhatsAppGroupUrl(urlOrHandle: string): string | null {
+  if (!isValidWhatsAppGroupUrl(urlOrHandle)) return null;
+  const trimmed = urlOrHandle.trim();
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+
+  try {
+    const parsed = new URL(candidate);
+    const segments = parsed.pathname.split("/").filter(Boolean);
+    const code = segments.length === 2 && segments[0].toLowerCase() === "invite" ? segments[1] : segments[0];
+    const prefix = segments.length === 2 && segments[0].toLowerCase() === "invite" ? "/invite/" : "/";
+    return `https://chat.whatsapp.com${prefix}${code}${parsed.search}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Normalizes a URL for comparison and storage.
  */
 export function normalizeSocialUrl(type: string, urlOrHandle: string): string | null {
@@ -247,6 +346,10 @@ export function normalizeSocialUrl(type: string, urlOrHandle: string): string | 
 
   if (type === "Instagram") {
     return normalizeInstagramUrl(trimmed);
+  }
+
+  if (type === "WhatsApp Group") {
+    return normalizeWhatsAppGroupUrl(trimmed);
   }
 
   const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
@@ -275,6 +378,20 @@ export function canonicalDedupeKey(type: string, urlOrHandle: string): string | 
     return handle ? `ig:${handle.toLowerCase()}` : null;
   }
 
+  if (type === "WhatsApp Group") {
+    if (!isValidWhatsAppGroupUrl(trimmed)) return null;
+    const norm = normalizeWhatsAppGroupUrl(trimmed);
+    if (!norm) return null;
+    try {
+      const parsed = new URL(norm);
+      const segments = parsed.pathname.split("/").filter(Boolean);
+      const code = segments.length === 2 && segments[0].toLowerCase() === "invite" ? segments[1] : segments[0];
+      return `chat.whatsapp.com/${code}`;
+    } catch {
+      return null;
+    }
+  }
+
   const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   try {
     const parsed = new URL(candidate);
@@ -296,6 +413,10 @@ export function isValidSocialUrl(type: string, urlOrHandle: string): boolean {
 
   if (type === "Instagram") {
     return isValidInstagramUrl(trimmed);
+  }
+
+  if (type === "WhatsApp Group") {
+    return isValidWhatsAppGroupUrl(trimmed);
   }
 
   const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
@@ -440,7 +561,29 @@ export function resolveLinkTiles(
     let subText: string | undefined;
     let ariaLabel: string;
 
-    if (count === 1) {
+    if (linkType === "WhatsApp Group") {
+      if (count === 1) {
+        if (customName) {
+          mainLabel = customName;
+          subText = undefined;
+          ariaLabel = `${customName} on WhatsApp`;
+        } else {
+          mainLabel = def.defaultLabel;
+          subText = undefined;
+          ariaLabel = "Join WhatsApp Group";
+        }
+      } else {
+        if (customName) {
+          mainLabel = customName;
+          subText = dest && dest !== customName ? dest : undefined;
+          ariaLabel = `${customName} on WhatsApp`;
+        } else {
+          mainLabel = count > 1 ? `Join WhatsApp Group ${index + 1}` : def.defaultLabel;
+          subText = dest && dest !== mainLabel ? dest : undefined;
+          ariaLabel = `${mainLabel} on WhatsApp`;
+        }
+      }
+    } else if (count === 1) {
       if (customName) {
         mainLabel = customName;
         subText = undefined;
@@ -463,9 +606,10 @@ export function resolveLinkTiles(
     }
 
     const normUrl = normalizeSocialUrl(linkType, account.url) || account.url;
+    const tileKey = linkType === "WhatsApp Group" ? `whatsapp-group-${index}` : `${def.brand}-${index}`;
 
     return {
-      key: `${def.brand}-${index}`,
+      key: tileKey,
       url: normUrl,
       name: mainLabel,
       subText,
@@ -518,7 +662,16 @@ export function resolveAllCardSocialTiles(card: {
   const twTiles = resolveLinkTiles("Twitter", twAccounts, social.Twitter || social.twitter);
   tiles.push(...twTiles);
 
-  // 7. Google Business
+  // 7. WhatsApp Group
+  const wagAccounts = socialAccounts["WhatsApp Group"];
+  const wagTiles = resolveLinkTiles(
+    "WhatsApp Group",
+    wagAccounts,
+    social["WhatsApp Group"] || (social as any).whatsapp_group || (social as any).whatsappGroup
+  );
+  tiles.push(...wagTiles);
+
+  // 8. Google Business
   const gbAccounts = socialAccounts["Google Business"];
   const gbTiles = resolveLinkTiles("Google Business", gbAccounts, social["Google Business"] || social.googlebusiness);
   tiles.push(...gbTiles);

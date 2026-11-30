@@ -845,6 +845,8 @@ export {
   MAX_URLS_PER_TYPE,
   canonicalDedupeKey,
   isValidSocialUrl,
+  isValidWhatsAppGroupUrl,
+  normalizeWhatsAppGroupUrl,
   type SocialLinkAccount,
   type ResolvedSocialTile,
 } from "./socialLinks";
