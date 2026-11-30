@@ -19,7 +19,7 @@ export default function nextConfig(phase: string): NextConfig {
 
   return {
     poweredByHeader: false,
-    distDir: process.env.NEXT_BUILD_DIR || '.next',
+    distDir: process.env.NEXT_BUILD_DIR || (phase === PHASE_DEVELOPMENT_SERVER ? '.next-dev' : '.next'),
     images: {
       remotePatterns: [
         {

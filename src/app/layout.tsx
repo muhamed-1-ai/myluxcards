@@ -1,8 +1,12 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import './landing.css';
 import CookieConsent from '@/components/ui/CookieConsent';
 import { FollowUpReminderModal } from '@/components/notifications/FollowUpReminderModal';
+
+export const viewport: Viewport = {
+  themeColor: '#0066FF',
+};
 
 export const metadata: Metadata = {
   title: 'Zappit | One Tap. Your Digital World Connected.',
@@ -19,6 +23,14 @@ export const metadata: Metadata = {
     ],
     shortcut: '/favicon.png',
   },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'Zappit',
+  },
+  other: {
+    'mobile-web-app-capable': 'yes',
+  },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
@@ -33,6 +45,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         />
         <link rel="manifest" href="/manifest.json" />
         <meta name="theme-color" content="#0066FF" />
+        <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
         <meta name="apple-mobile-web-app-title" content="Zappit" />
