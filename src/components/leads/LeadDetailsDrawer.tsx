@@ -87,6 +87,7 @@ interface LeadDetailsDrawerProps {
   leadId: string | null;
   followUpId?: string | null;
   notificationId?: string | null;
+  initialSchedule?: boolean;
   onClose: () => void;
   onUpdated: () => void;
   onEditLead?: (lead: LeadData) => void;
@@ -96,6 +97,7 @@ export default function LeadDetailsDrawer({
   leadId,
   followUpId,
   notificationId,
+  initialSchedule,
   onClose,
   onUpdated,
   onEditLead,
@@ -122,12 +124,18 @@ export default function LeadDetailsDrawer({
   }, [leadId]);
 
   // Scheduling follow-up state
-  const [isScheduling, setIsScheduling] = useState(false);
+  const [isScheduling, setIsScheduling] = useState(Boolean(initialSchedule));
   const [scheduledDateTime, setScheduledDateTime] = useState("");
   const [followUpNote, setFollowUpNote] = useState("");
   const [followUpType, setFollowUpType] = useState("CALL");
   const [schedulingLoading, setSchedulingLoading] = useState(false);
   const [schedulingError, setSchedulingError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialSchedule) {
+      setIsScheduling(true);
+    }
+  }, [initialSchedule, leadId]);
 
   // Fetch lead details from API
   const fetchLeadDetails = useCallback(async () => {
@@ -724,6 +732,12 @@ export default function LeadDetailsDrawer({
                           </button>
                         </div>
                         {schedulingError && <div style={{ color: "#EF4444", fontSize: 12 }}>{schedulingError}</div>}
+                        {Boolean(scheduledDateTime && !isNaN(new Date(scheduledDateTime).getTime()) && new Date(scheduledDateTime).getFullYear() > 2035) && (
+                          <div style={{ color: "#F59E0B", fontSize: 12, display: "flex", alignItems: "center", gap: 5, padding: "4px 8px", backgroundColor: "rgba(245, 158, 11, 0.1)", borderRadius: 6, border: "1px solid rgba(245, 158, 11, 0.25)" }}>
+                            <span>⚠️</span>
+                            <span>Note: Date is set unusually far in the future ({new Date(scheduledDateTime).getFullYear()}).</span>
+                          </div>
+                        )}
                         <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr", gap: 8 }}>
                           <input
                             type="datetime-local"

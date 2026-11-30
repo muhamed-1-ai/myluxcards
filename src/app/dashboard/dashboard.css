@@ -8075,14 +8075,14 @@ body.light-mode .dash-decor-globe-glow {
   height: 100%;
   display: block;
   color: #168BFF;
-  opacity: 0.18;
+  opacity: 0.08;
   transition: opacity 0.25s ease, color 0.25s ease;
 }
 
 [data-theme="light"] .dash-decor-globe-svg,
 body.light-mode .dash-decor-globe-svg {
   color: #0066FF;
-  opacity: 0.04;
+  opacity: 0.02;
 }
 
 /* DARK MODE SYSTEM OVERRIDES (CHARCOAL & PURE BLACK) */

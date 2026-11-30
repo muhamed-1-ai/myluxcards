@@ -39,6 +39,7 @@ import {
   MAX_URLS_PER_TYPE,
   canonicalDedupeKey,
   isValidSocialUrl,
+  isValidWhatsAppGroupUrl,
   type SocialLinkAccount,
 } from "@/lib/cards";
 import { normalizePhoneNumber } from "@/lib/phone";
@@ -454,6 +455,7 @@ const optimizeProfileImage = async (source: string, maxWidth: number, maxHeight:
 };
 export default function DashboardDemo({ identity, initialTab }: { identity: CurrentUser; initialTab?: Tab }) {
   const router = useRouter();
+  const searchParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(identity || null);
   const [authReady, setAuthReady] = useState(false);
   const [consentModalOpen, setConsentModalOpen] = useState(false);
@@ -1225,6 +1227,17 @@ export default function DashboardDemo({ identity, initialTab }: { identity: Curr
               return;
             }
             seenKeys.add(lowerHandle);
+          } else if (linkType === "WhatsApp Group") {
+            if (!isValidWhatsAppGroupUrl(rawUrl)) {
+              next[errorKey] = "Enter a valid WhatsApp group invite link (e.g. https://chat.whatsapp.com/INVITE_CODE).";
+              return;
+            }
+            const dedupeKey = canonicalDedupeKey(linkType, rawUrl);
+            if (dedupeKey && seenKeys.has(dedupeKey)) {
+              next[errorKey] = "This WhatsApp Group link has already been added.";
+              return;
+            }
+            if (dedupeKey) seenKeys.add(dedupeKey);
           } else {
             if (!validUrl(rawUrl)) {
               next[errorKey] = "Include http:// or https://.";
@@ -2748,7 +2761,9 @@ export default function DashboardDemo({ identity, initialTab }: { identity: Curr
                       : tab === "dashboard"
                         ? "Dashboard"
                         : tab === "leads"
-                          ? "All Leads"
+                          ? (searchParams.get("scope") === "mine" || searchParams.get("scope") === "created" || searchParams.get("user") === "me" || searchParams.get("userId") === "me"
+                              ? "Leads I Created"
+                              : "All Leads")
                           : tab.startsWith("accounting-")
                             ? `Zappit Accounts · ${tab === "accounting-overview" || tab === "accounting-home"
                               ? "HOME"
@@ -6242,6 +6257,17 @@ function ContactForm({ draft, update, errors, same, setSame, handleFile }: any) 
   );
 }
 function getSocialIcon(key: string) {
+  if (key === "WhatsApp Group" || key === "WhatsApp") {
+    return (
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <circle cx="12" cy="12" r="12" fill="#25D366" />
+        <path
+          fill="#FFFFFF"
+          d="M17.5 6.5A7.78 7.78 0 0 0 12 4.22c-4.3 0-7.8 3.5-7.8 7.8 0 1.37.36 2.72 1.05 3.91L4 20l4.18-1.1a7.78 7.78 0 0 0 3.82.99h.01c4.3 0 7.8-3.5 7.8-7.8 0-2.08-.81-4.04-2.31-5.59zm-5.49 12.11h-.01a6.47 6.47 0 0 1-3.3-.9l-.24-.14-2.45.64.65-2.39-.16-.25a6.45 6.45 0 0 1-.99-3.48c0-3.57 2.91-6.48 6.49-6.48 1.73 0 3.36.67 4.58 1.9a6.44 6.44 0 0 1 1.9 4.58c0 3.58-2.91 6.49-6.49 6.49zm3.56-4.86c-.2-.1-.17-.28-.35-.37-.18-.09-1.09-.54-1.26-.6-.17-.06-.3-.09-.42.09-.13.18-.49.6-.6.72-.11.12-.22.14-.42.04-.2-.1-.84-.31-1.6-.99-.59-.53-.99-1.18-1.1-1.38-.11-.2 0-.31.09-.41.09-.09.2-.23.3-.35.1-.11.13-.19.2-.32.07-.13.03-.24-.02-.34-.05-.1-.42-1.02-.58-1.4-.15-.36-.31-.32-.42-.32h-.36c-.12 0-.32.05-.49.23-.17.18-.65.64-.65 1.56s.67 1.81.76 1.93c.1.13 1.32 2.02 3.2 2.83.45.19.8.31 1.07.4.45.14.86.12 1.18.07.36-.05 1.09-.45 1.25-.88.15-.43.15-.81.11-.88-.05-.07-.17-.12-.37-.22z"
+        />
+      </svg>
+    );
+  }
   if (key === "Google Maps") return "⌖";
   if (key === "Google Reviews") {
     return (

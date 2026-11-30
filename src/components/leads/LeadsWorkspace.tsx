@@ -32,7 +32,8 @@ import {
   FileText,
   Layers,
   IndianRupee,
-  X
+  X,
+  Check
 } from "lucide-react";
 import Sparkline from "./Sparkline";
 import AddLeadDrawer from "./AddLeadDrawer";
@@ -46,6 +47,7 @@ import "../../app/dashboard/leads/leads.css";
 import { exportLeadContact, showToastNotification } from "@/lib/contactExport";
 import { normalizePhoneNumber } from "@/lib/phone";
 import { useDashboardEntrance, getCardEntranceDelay } from "@/lib/dashboardMotion";
+import { formatFollowUpReadable } from "@/lib/leadFollowUpFormat";
 
 interface LeadsWorkspaceProps {
   identity: { id: string; name: string | null; email: string; role: string };
@@ -87,7 +89,7 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">((searchParams.get("sortOrder") as "asc" | "desc") || "desc");
 
   // Filter States
-  const [showFilters, setShowFilters] = useState(true);
+  const [showFilters, setShowFilters] = useState(false);
   const initialQ = searchParams.get("q") || searchParams.get("search") || "";
   const [searchInput, setSearchInput] = useState<string>(initialQ);
   const [searchQuery, setSearchQuery] = useState<string>(initialQ);
@@ -99,6 +101,38 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
   const [scopeFilter, setScopeFilter] = useState<string>(searchParams.get("scope") || "all");
   const [startDate, setStartDate] = useState<string>(searchParams.get("startDate") || "");
   const [endDate, setEndDate] = useState<string>(searchParams.get("endDate") || "");
+  const [dateRangeError, setDateRangeError] = useState<string | null>(null);
+
+  // Quick Lead Views
+  const [quickView, setQuickView] = useState<string>(searchParams.get("quickView") || "all");
+  const [quickViewCounts, setQuickViewCounts] = useState<{
+    all: number;
+    overdue: number;
+    dueToday: number;
+    noFollowup: number;
+  }>({ all: 0, overdue: 0, dueToday: 0, noFollowup: 0 });
+
+  // Column Visibility & Density Preferences
+  const [density, setDensity] = useState<"comfortable" | "compact">("comfortable");
+  const [visibleColumns, setVisibleColumns] = useState<{
+    nextFollowUp: boolean;
+    assignedTo: boolean;
+    stage: boolean;
+    source: boolean;
+    lastRemark: boolean;
+    totalAmount: boolean;
+    advanceAmount: boolean;
+  }>({
+    nextFollowUp: true,
+    assignedTo: true,
+    stage: true,
+    source: true,
+    lastRemark: true,
+    totalAmount: true,
+    advanceAmount: true,
+  });
+  const [columnsDropdownOpen, setColumnsDropdownOpen] = useState(false);
+  const columnsDropdownRef = useRef<HTMLDivElement>(null);
 
   // Dynamic filter options populated from server dataset
   const [availableAssignees, setAvailableAssignees] = useState<{ id: string; name: string }[]>([]);
@@ -131,6 +165,7 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(searchParams.get("leadId") || null);
   const [selectedFollowUpId, setSelectedFollowUpId] = useState<string | null>(searchParams.get("followUpId") || null);
   const [selectedNotificationId, setSelectedNotificationId] = useState<string | null>(searchParams.get("notificationId") || null);
+  const [openWithSchedule, setOpenWithSchedule] = useState(false);
   const [contactSheetLead, setContactSheetLead] = useState<any | null>(null);
   const [starredLeads, setStarredLeads] = useState<Record<string, boolean>>({});
   const [actionMenuTarget, setActionMenuTarget] = useState<{ lead: any; top: number; left: number } | null>(null);
@@ -143,16 +178,57 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
   } | null>(null);
   const [highlightedLeadId, setHighlightedLeadId] = useState<string | null>(null);
 
-  // Outside click & Escape listener for Export Dropdown Menu
+  // Load saved preferences on mount
   useEffect(() => {
-    if (!exportDropdownOpen) return;
+    try {
+      const savedDensity = localStorage.getItem(`zappit_crm_density_${identity.id}`);
+      if (savedDensity === "comfortable" || savedDensity === "compact") {
+        setDensity(savedDensity);
+      }
+      const savedCols = localStorage.getItem(`zappit_crm_cols_${identity.id}`);
+      if (savedCols) {
+        const parsed = JSON.parse(savedCols);
+        setVisibleColumns((prev) => ({ ...prev, ...parsed }));
+      }
+    } catch (e) {
+      // silent
+    }
+  }, [identity.id]);
+
+  const handleToggleColumn = (colKey: keyof typeof visibleColumns) => {
+    setVisibleColumns((prev) => {
+      const updated = { ...prev, [colKey]: !prev[colKey] };
+      try {
+        localStorage.setItem(`zappit_crm_cols_${identity.id}`, JSON.stringify(updated));
+      } catch (e) {}
+      return updated;
+    });
+  };
+
+  const handleToggleDensity = () => {
+    const nextDensity = density === "comfortable" ? "compact" : "comfortable";
+    setDensity(nextDensity);
+    try {
+      localStorage.setItem(`zappit_crm_density_${identity.id}`, nextDensity);
+    } catch (e) {}
+  };
+
+  // Outside click & Escape listener for Export and Columns Dropdown Menus
+  useEffect(() => {
+    if (!exportDropdownOpen && !columnsDropdownOpen) return;
     const handleClickOutside = (e: MouseEvent) => {
       if (exportDropdownRef.current && !exportDropdownRef.current.contains(e.target as Node)) {
         setExportDropdownOpen(false);
       }
+      if (columnsDropdownRef.current && !columnsDropdownRef.current.contains(e.target as Node)) {
+        setColumnsDropdownOpen(false);
+      }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setExportDropdownOpen(false);
+      if (e.key === "Escape") {
+        setExportDropdownOpen(false);
+        setColumnsDropdownOpen(false);
+      }
     };
     document.addEventListener("mousedown", handleClickOutside);
     document.addEventListener("keydown", handleKeyDown);
@@ -160,7 +236,7 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
       document.removeEventListener("mousedown", handleClickOutside);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [exportDropdownOpen]);
+  }, [exportDropdownOpen, columnsDropdownOpen]);
 
   // Helper to sync state changes to URL query parameters
   const updateUrl = useCallback(
@@ -174,7 +250,8 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
           val === "" ||
           (key === "page" && val === 1) ||
           (key === "pageSize" && val === 10) ||
-          (key === "scope" && val === "all")
+          (key === "scope" && val === "all") ||
+          (key === "quickView" && val === "all")
         ) {
           current.delete(key);
         } else {
@@ -229,6 +306,8 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
     setEndDate(eDate);
     setSortBy(sBy);
     setSortOrder(sOrder);
+    const qv = searchParams.get("quickView") || "all";
+    setQuickView(qv);
     const paramLeadId = searchParams.get("leadId");
     const paramFollowUpId = searchParams.get("followUpId");
     const paramNotificationId = searchParams.get("notificationId");
@@ -239,10 +318,11 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
 
   // Open lead with optional follow-up and URL sync
   const handleOpenLead = useCallback(
-    (leadId: string, followUpId?: string | null) => {
+    (leadId: string, followUpId?: string | null, shouldSchedule: boolean = false) => {
       setSelectedLeadId(leadId);
       setSelectedFollowUpId(followUpId || null);
       setSelectedNotificationId(null);
+      setOpenWithSchedule(Boolean(shouldSchedule));
       updateUrl({ leadId, followUpId: followUpId || null, notificationId: null });
     },
     [updateUrl]
@@ -271,6 +351,15 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
       if (scopeFilter && scopeFilter !== "all") params.append("scope", scopeFilter);
       if (startDate) params.append("startDate", startDate);
       if (endDate) params.append("endDate", endDate);
+      if (quickView && quickView !== "all") params.append("quickView", quickView);
+
+      if (startDate && endDate && startDate > endDate) {
+        setDateRangeError("From date cannot be after To date.");
+        setLoading(false);
+        return;
+      } else {
+        setDateRangeError(null);
+      }
 
       const res = await fetch(`/api/leads/search?${params.toString()}`);
       if (!res.ok) {
@@ -312,12 +401,16 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
         }
       }
 
+      if (data.quickViewCounts) {
+        setQuickViewCounts(data.quickViewCounts);
+      }
+
       if (data.kpis) {
         setKpis({
           openPipeline: data.kpis.openPipeline || 0,
           wonLeads: data.kpis.wonLeads || 0,
           dueToday: data.kpis.dueToday || 0,
-          expectedRevenue: data.kpis.expectedRevenue || 0,
+          expectedRevenue: data.openPipelineValue ?? (data.kpis.expectedRevenue || 0),
           series: data.kpis.series,
         });
       }
@@ -337,7 +430,7 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
         setLoading(false);
       }
     }
-  }, [page, pageSize, sortBy, sortOrder, searchQuery, stageFilter, userFilter, sourceFilter, statusFilter, scopeFilter, startDate, endDate, identity.id]);
+  }, [page, pageSize, sortBy, sortOrder, searchQuery, stageFilter, userFilter, sourceFilter, statusFilter, scopeFilter, startDate, endDate, quickView, identity.id]);
 
   useEffect(() => {
     fetchLeads();
@@ -346,7 +439,7 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
   // Server-side leads dataset
   const displayedLeads = leads;
 
-  // Expected Revenue Calculation
+  // Expected Revenue / Pipeline Value Calculation
   const expectedRevenue = useMemo(() => {
     if (kpis.expectedRevenue && kpis.expectedRevenue > 0) return kpis.expectedRevenue;
     return leads.reduce((acc, l) => acc + (Number(l.totalAmount) || 0), 0);
@@ -389,14 +482,30 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
 
   const handleStartDateChange = (val: string) => {
     setStartDate(val);
+    if (val && endDate && val > endDate) {
+      setDateRangeError("From date cannot be after To date.");
+      return;
+    }
+    setDateRangeError(null);
     setPage(1);
     updateUrl({ startDate: val || null, page: 1 });
   };
 
   const handleEndDateChange = (val: string) => {
     setEndDate(val);
+    if (startDate && val && startDate > val) {
+      setDateRangeError("From date cannot be after To date.");
+      return;
+    }
+    setDateRangeError(null);
     setPage(1);
     updateUrl({ endDate: val || null, page: 1 });
+  };
+
+  const handleQuickViewChange = (view: string) => {
+    setQuickView(view);
+    setPage(1);
+    updateUrl({ quickView: view === "all" ? null : view, page: 1 });
   };
 
   const handlePageSizeChange = (newSize: number) => {
@@ -425,12 +534,13 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
   const hasActiveFilters = Boolean(
     searchQuery ||
     stageFilter ||
-    userFilter ||
+    (userFilter && userFilter !== "all") ||
     sourceFilter ||
     statusFilter ||
     (scopeFilter && scopeFilter !== "all") ||
     startDate ||
-    endDate
+    endDate ||
+    (quickView && quickView !== "all")
   );
 
   const handleResetFilters = () => {
@@ -444,6 +554,8 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
     setScopeFilter("all");
     setStartDate("");
     setEndDate("");
+    setDateRangeError(null);
+    setQuickView("all");
     setPage(1);
     updateUrl({
       q: null,
@@ -455,6 +567,7 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
       scope: null,
       startDate: null,
       endDate: null,
+      quickView: null,
       page: 1,
     });
   };
@@ -616,7 +729,7 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
         {/* Row 2: Title/Count on Left, Action Groups on Right */}
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <div className="flex items-center gap-3 flex-wrap">
-            <h1 className="crm-header-title">{identity?.role === "SUPER_ADMIN" ? "Leads I Created" : "All Leads"}</h1>
+            <h1 className="crm-header-title">{scopeFilter === "mine" || scopeFilter === "created" || userFilter === "me" || userFilter === identity.id ? "Leads I Created" : "All Leads"}</h1>
             <span className="crm-header-count-pill">
               Total Count: <strong className="ml-1.5 text-[var(--text-primary,#0F172A)]">{total}</strong>
             </span>
@@ -771,7 +884,7 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
           />
         </div>
 
-        {/* Card 4: Expected Revenue */}
+        {/* Card 4: Open Pipeline Value */}
         <div
           className={`kpi-card ${shouldAnimateEntrance ? "dash-entrance-card" : ""}`}
           style={{ "--entrance-delay": `${getCardEntranceDelay(3, 50, 200)}ms` } as React.CSSProperties}
@@ -781,145 +894,381 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
               <IndianRupee className="w-5 h-5" />
             </div>
             <div className="kpi-body">
-              <span className="kpi-label">EXPECTED REVENUE</span>
+              <span className="kpi-label" title="Unweighted sum of all open lead deal values">OPEN PIPELINE VALUE</span>
               <span className="kpi-value" style={{ color: "#C084FC" }}>{formatCurrency(expectedRevenue)}</span>
             </div>
           </div>
           <Sparkline
             data={kpis.series?.expectedRevenue}
             color="#A855F7"
-            ariaLabel="Expected revenue cumulative trend"
-            seriesTitle="Expected Revenue"
+            ariaLabel="Open pipeline value cumulative trend"
+            seriesTitle="Open Pipeline Value"
           />
         </div>
       </div>
 
-      {/* 3. Compact Filter Toolbar Matching Picture 1 */}
+      {/* 2.5 Quick Lead Views Segmented Tabs */}
+      <div className="crm-quick-views-container">
+        <button
+          type="button"
+          onClick={() => handleQuickViewChange("all")}
+          className={`crm-quick-view-btn ${quickView === "all" ? "active" : ""}`}
+        >
+          <span>All Leads</span>
+          <span className="crm-quick-view-count">{quickViewCounts.all || total}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => handleQuickViewChange("overdue")}
+          className={`crm-quick-view-btn ${quickView === "overdue" ? "active" : ""}`}
+        >
+          <span>Overdue</span>
+          <span className="crm-quick-view-count">{quickViewCounts.overdue || 0}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => handleQuickViewChange("due_today")}
+          className={`crm-quick-view-btn ${quickView === "due_today" ? "active" : ""}`}
+        >
+          <span>Due Today</span>
+          <span className="crm-quick-view-count">{quickViewCounts.dueToday || 0}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => handleQuickViewChange("no_followup")}
+          className={`crm-quick-view-btn ${quickView === "no_followup" ? "active" : ""}`}
+        >
+          <span>No Follow-up</span>
+          <span className="crm-quick-view-count">{quickViewCounts.noFollowup || 0}</span>
+        </button>
+      </div>
+
+      {/* 3. Primary Filter Toolbar */}
+      <div className="crm-filter-toolbar">
+        {/* Search Input */}
+        <div className="crm-toolbar-search">
+          <Search className="crm-toolbar-search-icon" />
+          <input
+            type="text"
+            placeholder="Search leads..."
+            value={searchInput}
+            onChange={(e) => handleSearchChange(e.target.value)}
+            className="crm-toolbar-search-input"
+          />
+        </div>
+
+        {/* Stage Dropdown */}
+        <select
+          value={stageFilter}
+          onChange={(e) => handleStageChange(e.target.value)}
+          className="crm-toolbar-select"
+          aria-label="Filter by stage"
+        >
+          <option value="">Stage</option>
+          <option value="NEW">New</option>
+          <option value="CONTACTED">Contacted</option>
+          <option value="INTERESTED">Interested</option>
+          <option value="FOLLOW_UP">Follow-up</option>
+          <option value="WON">Won</option>
+          <option value="LOST">Lost</option>
+        </select>
+
+        {/* Assigned To Dropdown */}
+        <select
+          value={userFilter}
+          onChange={(e) => handleUserChange(e.target.value)}
+          className="crm-toolbar-select"
+          aria-label="Filter by assignee"
+        >
+          <option value="">Assigned To</option>
+          <option value="all">{identity?.role === "SUPER_ADMIN" ? "All Assignees" : "All Users"}</option>
+          <option value="me">Assigned to Me</option>
+          {availableAssignees.map((u) => (
+            <option key={u.id} value={u.id}>
+              {u.name}
+            </option>
+          ))}
+        </select>
+
+        {/* Filters Toggle Button with Active Count Badge */}
+        <button
+          type="button"
+          onClick={() => setShowFilters(!showFilters)}
+          className={`crm-btn-secondary inline-flex items-center gap-1.5 ${showFilters ? "active" : ""}`}
+          title="Toggle secondary filters (Date range, Source, Status, Scope)"
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5" />
+          <span>Filters</span>
+          {Boolean(
+            (sourceFilter ? 1 : 0) +
+            (statusFilter ? 1 : 0) +
+            (scopeFilter && scopeFilter !== "all" ? 1 : 0) +
+            (startDate || endDate ? 1 : 0)
+          ) && (
+            <span className="crm-filter-count-badge">
+              {(sourceFilter ? 1 : 0) +
+                (statusFilter ? 1 : 0) +
+                (scopeFilter && scopeFilter !== "all" ? 1 : 0) +
+                (startDate || endDate ? 1 : 0)}
+            </span>
+          )}
+        </button>
+
+        {/* Column Visibility Dropdown */}
+        <div className="relative inline-block text-left" ref={columnsDropdownRef}>
+          <button
+            type="button"
+            className={`crm-btn-secondary inline-flex items-center gap-1.5 ${columnsDropdownOpen ? "active" : ""}`}
+            onClick={() => setColumnsDropdownOpen((prev) => !prev)}
+            title="Select columns to show or hide"
+          >
+            <Columns className="w-3.5 h-3.5" />
+            <span>Columns</span>
+            <ChevronDown className="w-3.5 h-3.5 opacity-60 ml-0.5" />
+          </button>
+
+          {columnsDropdownOpen && (
+            <div className="absolute right-0 top-full mt-1.5 w-48 bg-[var(--surface,#14161F)] border border-[var(--border-color,#262936)] rounded-xl shadow-xl z-50 p-2 text-xs">
+              <div className="text-[11px] font-bold text-[var(--text-secondary,#94A3B8)] px-2 py-1 uppercase tracking-wider mb-1">
+                Visible Columns
+              </div>
+              {[
+                { key: "nextFollowUp" as const, label: "Next Follow-up" },
+                { key: "assignedTo" as const, label: "Assigned To" },
+                { key: "stage" as const, label: "Stage" },
+                { key: "source" as const, label: "Source" },
+                { key: "lastRemark" as const, label: "Last Remark" },
+                { key: "totalAmount" as const, label: "Total Amount" },
+                { key: "advanceAmount" as const, label: "Advance Amount" },
+              ].map((col) => (
+                <label
+                  key={col.key}
+                  className="flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-[var(--border-color,#262936)]/50 cursor-pointer text-[var(--text-primary,#F5F6F8)]"
+                >
+                  <input
+                    type="checkbox"
+                    checked={visibleColumns[col.key]}
+                    onChange={() => handleToggleColumn(col.key)}
+                    className="rounded text-blue-500 focus:ring-blue-400"
+                  />
+                  <span>{col.label}</span>
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Density Toggle Button */}
+        <button
+          type="button"
+          onClick={handleToggleDensity}
+          className="crm-btn-secondary inline-flex items-center gap-1.5 text-xs font-medium"
+          title={`Current density: ${density}. Click to switch to ${density === "comfortable" ? "compact" : "comfortable"}.`}
+        >
+          <span>{density === "comfortable" ? "Comfortable" : "Compact"}</span>
+        </button>
+      </div>
+
+      {/* Secondary Filters Panel (when toggled open) */}
       {showFilters && (
-        <div className="crm-filter-toolbar">
-          {/* Search Input */}
-          <div className="crm-toolbar-search">
-            <Search className="crm-toolbar-search-icon" />
-            <input
-              type="text"
-              placeholder="Search leads..."
-              value={searchInput}
-              onChange={(e) => handleSearchChange(e.target.value)}
-              className="crm-toolbar-search-input"
-            />
+        <div className="crm-secondary-filters-box">
+          {/* Lead created date: From and To */}
+          <div className="crm-filter-field-group">
+            <span className="crm-filter-field-label">Lead Created Date</span>
+            <div className="flex items-center gap-2">
+              <div className="flex-1">
+                <span className="text-[10px] text-[var(--text-secondary,#94A3B8)] font-semibold block mb-0.5">From</span>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => handleStartDateChange(e.target.value)}
+                  className="crm-toolbar-date w-full"
+                  aria-label="Lead created date from"
+                />
+              </div>
+              <div className="flex-1">
+                <span className="text-[10px] text-[var(--text-secondary,#94A3B8)] font-semibold block mb-0.5">To</span>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => handleEndDateChange(e.target.value)}
+                  className="crm-toolbar-date w-full"
+                  aria-label="Lead created date to"
+                />
+              </div>
+            </div>
+            {dateRangeError && (
+              <span className="text-[11px] text-rose-500 font-semibold">{dateRangeError}</span>
+            )}
           </div>
-
-          {/* Stage Dropdown */}
-          <select
-            value={stageFilter}
-            onChange={(e) => handleStageChange(e.target.value)}
-            className="crm-toolbar-select"
-            aria-label="Filter by stage"
-          >
-            <option value="">Stage</option>
-            <option value="NEW">New</option>
-            <option value="CONTACTED">Contacted</option>
-            <option value="INTERESTED">Interested</option>
-            <option value="FOLLOW_UP">Follow-up</option>
-            <option value="WON">Won</option>
-            <option value="LOST">Lost</option>
-          </select>
-
-          {/* Assigned To Dropdown */}
-          <select
-            value={userFilter}
-            onChange={(e) => handleUserChange(e.target.value)}
-            className="crm-toolbar-select"
-            aria-label="Filter by assignee"
-          >
-            <option value="">Assigned To</option>
-            <option value="all">{identity?.role === "SUPER_ADMIN" ? "All Assignees" : "All Users"}</option>
-            <option value="me">Assigned to Me</option>
-            {availableAssignees.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.name}
-              </option>
-            ))}
-          </select>
 
           {/* Source Dropdown */}
-          <select
-            value={sourceFilter}
-            onChange={(e) => handleSourceChange(e.target.value)}
-            className="crm-toolbar-select"
-            aria-label="Filter by source"
-          >
-            <option value="">Source</option>
-            {availableSources.length > 0 ? (
-              availableSources.map((src) => (
-                <option key={src} value={src}>
-                  {src}
-                </option>
-              ))
-            ) : (
-              <>
-                <option value="NFC">NFC Tap</option>
-                <option value="QR">QR Scan</option>
-                <option value="DIRECT">Direct</option>
-                <option value="MANUAL">Manual</option>
-              </>
-            )}
-          </select>
-
-          {/* Status Dropdown */}
-          <select
-            value={statusFilter}
-            onChange={(e) => handleStatusChange(e.target.value)}
-            className="crm-toolbar-select"
-            aria-label="Filter by status"
-          >
-            <option value="">Status</option>
-            <option value="active">Active</option>
-            <option value="closed">Closed</option>
-          </select>
-
-          {/* All Leads / My Leads Dropdown */}
-          <select
-            value={scopeFilter}
-            onChange={(e) => handleScopeChange(e.target.value)}
-            className="crm-toolbar-select"
-            aria-label="Filter by scope"
-          >
-            <option value="all">{identity?.role === "SUPER_ADMIN" ? "Leads I Created" : "All Leads"}</option>
-            <option value="mine">{identity?.role === "SUPER_ADMIN" ? "Assigned to Me" : "My Leads"}</option>
-          </select>
-
-          {/* Date Range: Start Date & End Date */}
-          <div className="crm-toolbar-date-wrap">
-            <input
-              type="date"
-              value={startDate}
-              onChange={(e) => handleStartDateChange(e.target.value)}
-              className="crm-toolbar-date"
-              aria-label="Start date"
-            />
-            <span className="text-[var(--text-secondary,#94A3B8)] text-xs font-semibold px-0.5">-</span>
-            <input
-              type="date"
-              value={endDate}
-              onChange={(e) => handleEndDateChange(e.target.value)}
-              className="crm-toolbar-date"
-              aria-label="End date"
-            />
+          <div className="crm-filter-field-group">
+            <span className="crm-filter-field-label">Source</span>
+            <select
+              value={sourceFilter}
+              onChange={(e) => handleSourceChange(e.target.value)}
+              className="crm-toolbar-select w-full"
+              aria-label="Filter by source"
+            >
+              <option value="">All Sources</option>
+              {availableSources.length > 0 ? (
+                availableSources.map((src) => (
+                  <option key={src} value={src}>{src}</option>
+                ))
+              ) : (
+                <>
+                  <option value="NFC">NFC Tap</option>
+                  <option value="QR">QR Scan</option>
+                  <option value="DIRECT">Direct</option>
+                  <option value="MANUAL">Manual</option>
+                </>
+              )}
+            </select>
           </div>
 
-          {/* Clear Filters Action */}
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={handleResetFilters}
-              className="crm-toolbar-clear-btn"
-              title="Clear all active filters"
+          {/* Status Dropdown */}
+          <div className="crm-filter-field-group">
+            <span className="crm-filter-field-label">Status</span>
+            <select
+              value={statusFilter}
+              onChange={(e) => handleStatusChange(e.target.value)}
+              className="crm-toolbar-select w-full"
+              aria-label="Filter by status"
             >
-              <X className="w-3.5 h-3.5" />
-              <span>Clear filters</span>
-            </button>
+              <option value="">All Statuses</option>
+              <option value="active">Active</option>
+              <option value="closed">Closed</option>
+            </select>
+          </div>
+
+          {/* Scope Dropdown */}
+          <div className="crm-filter-field-group">
+            <span className="crm-filter-field-label">Scope</span>
+            <select
+              value={scopeFilter}
+              onChange={(e) => handleScopeChange(e.target.value)}
+              className="crm-toolbar-select w-full"
+              aria-label="Filter by scope"
+            >
+              <option value="all">{identity?.role === "SUPER_ADMIN" ? "All Leads (Full Scope)" : "All Leads"}</option>
+              <option value="mine">{identity?.role === "SUPER_ADMIN" ? "Leads I Created" : "My Leads"}</option>
+            </select>
+          </div>
+        </div>
+      )}
+
+      {/* Active Filters Chips Row */}
+      {hasActiveFilters && (
+        <div className="crm-filter-chips-row">
+          <span className="text-xs text-[var(--text-secondary,#94A3B8)] font-semibold mr-1">Active filters:</span>
+          {searchQuery && (
+            <span className="crm-filter-chip">
+              <span>Search: &quot;{searchQuery}&quot;</span>
+              <button
+                type="button"
+                onClick={() => { setSearchInput(""); setSearchQuery(""); updateUrl({ q: null, page: 1 }); }}
+                className="crm-filter-chip-remove"
+                aria-label="Remove search filter"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
           )}
+          {stageFilter && (
+            <span className="crm-filter-chip">
+              <span>Stage: {stageFilter}</span>
+              <button
+                type="button"
+                onClick={() => handleStageChange("")}
+                className="crm-filter-chip-remove"
+                aria-label="Remove stage filter"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          )}
+          {userFilter && userFilter !== "all" && (
+            <span className="crm-filter-chip">
+              <span>Assignee: {userFilter === "me" ? "Assigned to Me" : (availableAssignees.find(u => u.id === userFilter)?.name || userFilter)}</span>
+              <button
+                type="button"
+                onClick={() => handleUserChange("")}
+                className="crm-filter-chip-remove"
+                aria-label="Remove assignee filter"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          )}
+          {sourceFilter && (
+            <span className="crm-filter-chip">
+              <span>Source: {sourceFilter}</span>
+              <button
+                type="button"
+                onClick={() => handleSourceChange("")}
+                className="crm-filter-chip-remove"
+                aria-label="Remove source filter"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          )}
+          {statusFilter && (
+            <span className="crm-filter-chip">
+              <span>Status: {statusFilter === "active" ? "Active" : "Closed"}</span>
+              <button
+                type="button"
+                onClick={() => handleStatusChange("")}
+                className="crm-filter-chip-remove"
+                aria-label="Remove status filter"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          )}
+          {scopeFilter && scopeFilter !== "all" && (
+            <span className="crm-filter-chip">
+              <span>Scope: {identity?.role === "SUPER_ADMIN" ? "Leads I Created" : "My Leads"}</span>
+              <button
+                type="button"
+                onClick={() => handleScopeChange("all")}
+                className="crm-filter-chip-remove"
+                aria-label="Remove scope filter"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          )}
+          {(startDate || endDate) && (
+            <span className="crm-filter-chip">
+              <span>Created: {startDate || "Any"} to {endDate || "Any"}</span>
+              <button
+                type="button"
+                onClick={() => { setStartDate(""); setEndDate(""); setDateRangeError(null); updateUrl({ startDate: null, endDate: null, page: 1 }); }}
+                className="crm-filter-chip-remove"
+                aria-label="Remove date filter"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          )}
+          {quickView && quickView !== "all" && (
+            <span className="crm-filter-chip">
+              <span>View: {quickView === "overdue" ? "Overdue" : quickView === "due_today" ? "Due Today" : "No Follow-up"}</span>
+              <button
+                type="button"
+                onClick={() => handleQuickViewChange("all")}
+                className="crm-filter-chip-remove"
+                aria-label="Reset quick view"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          )}
+          <button type="button" onClick={handleResetFilters} className="crm-filter-clear-all-btn">
+            Clear all
+          </button>
         </div>
       )}
 
@@ -964,29 +1313,31 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
             </div>
           </div>
         )}
-        {/* DESKTOP / TABLET VIEW (>= 768px): Preserved Standard Data Table Card */}
+        {/* DESKTOP / TABLET VIEW (>= 768px): Preserved Standard Data Table Card with Sticky Headers */}
         <div className="hidden md:block crm-table-card relative overflow-hidden">
-          <div className="overflow-x-auto">
+          <div className="crm-table-scroll-container">
             <table className="crm-table">
               <thead>
                 <tr>
                   {selectMode && <th style={{ width: 40 }}><input type="checkbox" /></th>}
-                  <th style={{ minWidth: 340, width: 360 }}>LEAD NAME</th>
-                  <th style={{ minWidth: 160 }}>NEXT FOLLOW-UP</th>
-                  <th style={{ minWidth: 170 }}>ASSIGNED TO</th>
-                  <th>STAGE</th>
-                  <th>SOURCE</th>
-                  <th>LAST REMARK</th>
-                  <th
-                    className="cursor-pointer hover:text-[var(--text-primary,#0F172A)] select-none"
-                    onClick={() => handleSortChange("totalAmount")}
-                  >
-                    <div className="flex items-center space-x-1">
-                      <span>TOTAL AMOUNT</span>
-                      <ArrowUpDown className="w-3 h-3 text-[var(--text-secondary,#94A3B8)]" />
-                    </div>
-                  </th>
-                  <th>ADVANCE AMOUNT</th>
+                  <th style={{ minWidth: 320, width: 340 }}>LEAD NAME</th>
+                  {visibleColumns.nextFollowUp && <th style={{ minWidth: 160 }}>NEXT FOLLOW-UP</th>}
+                  {visibleColumns.assignedTo && <th style={{ minWidth: 170 }}>ASSIGNED TO</th>}
+                  {visibleColumns.stage && <th>STAGE</th>}
+                  {visibleColumns.source && <th>SOURCE</th>}
+                  {visibleColumns.lastRemark && <th>LAST REMARK</th>}
+                  {visibleColumns.totalAmount && (
+                    <th
+                      className="cursor-pointer hover:text-[var(--text-primary,#0F172A)] select-none"
+                      onClick={() => handleSortChange("totalAmount")}
+                    >
+                      <div className="flex items-center space-x-1">
+                        <span>TOTAL AMOUNT</span>
+                        <ArrowUpDown className="w-3 h-3 text-[var(--text-secondary,#94A3B8)]" />
+                      </div>
+                    </th>
+                  )}
+                  {visibleColumns.advanceAmount && <th>ADVANCE AMOUNT</th>}
                   <th className="text-right">ACTIONS</th>
                 </tr>
               </thead>
@@ -994,7 +1345,7 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
               <tbody>
                 {loading && leads.length === 0 ? (
                   <tr>
-                    <td colSpan={selectMode ? 9 : 8} className="text-center text-[var(--text-secondary,#94A3B8)] py-12">
+                    <td colSpan={10} className="text-center text-[var(--text-secondary,#94A3B8)] py-12">
                       <div className="flex justify-center items-center space-x-2">
                         <div className="w-4 h-4 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
                         <span>Loading leads...</span>
@@ -1003,7 +1354,7 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
                   </tr>
                 ) : fetchError ? (
                   <tr>
-                    <td colSpan={selectMode ? 9 : 8} className="crm-table-empty-cell text-center p-8">
+                    <td colSpan={10} className="crm-table-empty-cell text-center p-8">
                       <div className="flex flex-col items-center justify-center">
                         <AlertCircle className="w-8 h-8 text-rose-500 mb-2.5" />
                         <div className="text-sm font-bold text-rose-600 dark:text-rose-400 mb-1">Unable to load leads</div>
@@ -1017,13 +1368,27 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
                   </tr>
                 ) : displayedLeads.length === 0 ? (
                   <tr>
-                    <td colSpan={selectMode ? 9 : 8} className="crm-table-empty-cell text-center text-[var(--text-secondary,#94A3B8)]">
-                      <div className="flex flex-col items-center justify-center">
+                    <td colSpan={10} className="crm-table-empty-cell text-center text-[var(--text-secondary,#94A3B8)]">
+                      <div className="flex flex-col items-center justify-center py-6">
                         <Users className="w-8 h-8 text-[var(--text-secondary,#94A3B8)] opacity-60 mb-2.5" />
-                        <div className="text-sm font-semibold mb-3.5">No leads found in this view.</div>
-                        <button onClick={handleResetFilters} className="crm-btn-secondary">
-                          Clear filters
-                        </button>
+                        <div className="text-sm font-semibold mb-1 text-[var(--text-primary,#0F172A)]">
+                          {hasActiveFilters ? "No matching leads found." : "No leads yet."}
+                        </div>
+                        <div className="text-xs text-[var(--text-secondary,#64748B)] mb-3.5 max-w-sm">
+                          {hasActiveFilters
+                            ? "Try adjusting your search terms or clearing filters to see results."
+                            : "Get started by adding your first lead or importing from a spreadsheet."}
+                        </div>
+                        {hasActiveFilters ? (
+                          <button onClick={handleResetFilters} className="crm-btn-secondary">
+                            Clear filters
+                          </button>
+                        ) : (
+                          <button onClick={() => setIsAddOpen(true)} className="crm-btn-primary">
+                            <Plus className="w-4 h-4" />
+                            <span>New Lead</span>
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -1036,7 +1401,7 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
                       <tr
                         key={lead.id}
                         onClick={() => handleOpenLead(lead.id)}
-                        className={`cursor-pointer group transition-colors ${isSelected ? "bg-emerald-500/5" : ""} ${highlightedLeadId === lead.id ? "bg-emerald-500/10 ring-1 ring-emerald-500/50" : ""}`}
+                        className={`cursor-pointer group transition-colors crm-row-${density} ${isSelected ? "bg-emerald-500/5" : ""} ${highlightedLeadId === lead.id ? "bg-emerald-500/10 ring-1 ring-emerald-500/50" : ""}`}
                       >
                         {/* SELECT CHECKBOX */}
                         {selectMode && (
@@ -1060,65 +1425,107 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
                         </td>
 
                         {/* NEXT FOLLOW-UP COLUMN */}
-                        <td onClick={(e) => { e.stopPropagation(); handleOpenLead(lead.id); }}>
-                          <div className="crm-followup-pill-box cursor-pointer">
-                            <Calendar className="w-3.5 h-3.5 text-[var(--text-secondary,#64748B)] flex-shrink-0" />
-                            <div className="text-left">
-                              <div className="font-bold text-[11px] uppercase tracking-wider text-[var(--text-primary,#0F172A)]">
-                                {lead.nextFollowUpAt
-                                  ? new Date(lead.nextFollowUpAt).toLocaleDateString("en-IN", { month: "short", day: "numeric" })
-                                  : "NO FOLLOW-UP"}
-                              </div>
-                              <div className="text-[10px] text-[var(--text-secondary,#94A3B8)] truncate max-w-[120px]">
-                                {lead.nextFollowUpNote || "Not scheduled"}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
+                        {visibleColumns.nextFollowUp && (
+                          <td onClick={(e) => e.stopPropagation()}>
+                            {(() => {
+                              const fu = formatFollowUpReadable(lead.nextFollowUpAt, lead.nextFollowUpType, lead.nextFollowUpNote);
+                              if (!fu.isScheduled) {
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenLead(lead.id, null, true)}
+                                    className="crm-schedule-followup-btn"
+                                    title="Schedule follow-up"
+                                    aria-label={`Schedule follow-up for ${lead.name || "lead"}`}
+                                  >
+                                    <Calendar className="w-3.5 h-3.5 text-blue-400" />
+                                    <span>Schedule follow-up</span>
+                                  </button>
+                                );
+                              }
+                              return (
+                                <div
+                                  className={`crm-followup-pill-box cursor-pointer ${fu.badgeClass}`}
+                                  onClick={() => handleOpenLead(lead.id)}
+                                  title={fu.fullTooltip}
+                                  aria-label={fu.fullTooltip}
+                                >
+                                  <Calendar className="w-3.5 h-3.5 flex-shrink-0" />
+                                  <div className="text-left">
+                                    <div className="font-bold text-[11px] tracking-wider">
+                                      {fu.badgeText}
+                                    </div>
+                                    <div className="text-[10px] text-[var(--text-secondary,#94A3B8)] truncate max-w-[130px]">
+                                      {lead.nextFollowUpNote || fu.subText || "Scheduled"}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })()}
+                          </td>
+                        )}
 
                         {/* ASSIGNED TO COLUMN */}
-                        <td>
-                          <div className="flex items-center space-x-2">
-                            <div className="w-7 h-7 rounded-full bg-[var(--input-bg,#F8FAFC)] border border-[var(--border-color,#E2E8F0)] text-[var(--text-primary,#0F172A)] font-bold text-xs flex items-center justify-center flex-shrink-0">
-                              {(lead.assignedUserName || identity.name || "M").charAt(0).toUpperCase()}
-                            </div>
-                            <div>
-                              <div className="font-bold text-xs text-[var(--text-primary,#0F172A)]">
-                                {lead.assignedUserName || identity.name || "Unassigned"}
+                        {visibleColumns.assignedTo && (
+                          <td>
+                            <div
+                              className="flex items-center space-x-2"
+                              title={`${lead.assignedUserName || identity.name || "Unassigned"} (${lead.assignedUserEmail || identity.email})`}
+                            >
+                              <div className="w-7 h-7 rounded-full bg-[var(--input-bg,#F8FAFC)] border border-[var(--border-color,#E2E8F0)] text-[var(--text-primary,#0F172A)] font-bold text-xs flex items-center justify-center flex-shrink-0">
+                                {(lead.assignedUserName || identity.name || "M").charAt(0).toUpperCase()}
                               </div>
-                              <div className="text-[11px] text-[var(--text-secondary,#94A3B8)] truncate max-w-[130px]">
-                                {lead.assignedUserEmail || identity.email}
+                              <div>
+                                <div className="font-bold text-xs text-[var(--text-primary,#0F172A)]">
+                                  {lead.assignedUserName || identity.name || "Unassigned"}
+                                </div>
+                                <div className="text-[11px] text-[var(--text-secondary,#94A3B8)] truncate max-w-[130px]">
+                                  {lead.assignedUserEmail || identity.email}
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        </td>
+                          </td>
+                        )}
 
                         {/* STAGE COLUMN */}
-                        <td>
-                          <span className={getStageBadgeClass(lead.stage || lead.status)}>
-                            {lead.stage || lead.status || "NEW"}
-                          </span>
-                        </td>
+                        {visibleColumns.stage && (
+                          <td>
+                            <span className={getStageBadgeClass(lead.stage || lead.status)}>
+                              {lead.stage || lead.status || "NEW"}
+                            </span>
+                          </td>
+                        )}
 
                         {/* SOURCE COLUMN */}
-                        <td>
-                          <LeadSourceBadge source={lead.source} />
-                        </td>
+                        {visibleColumns.source && (
+                          <td>
+                            <LeadSourceBadge source={lead.source} />
+                          </td>
+                        )}
 
                         {/* LAST REMARK COLUMN */}
-                        <td className="text-[var(--text-secondary,#64748B)] text-xs font-medium">
-                          {lead.lastRemark || "—"}
-                        </td>
+                        {visibleColumns.lastRemark && (
+                          <td
+                            className="text-[var(--text-secondary,#64748B)] text-xs font-medium max-w-[160px] truncate"
+                            title={lead.lastRemark || "No remarks recorded"}
+                          >
+                            {lead.lastRemark || "—"}
+                          </td>
+                        )}
 
                         {/* TOTAL AMOUNT COLUMN */}
-                        <td className="font-bold text-[var(--text-primary,#0F172A)]">
-                          {lead.totalAmount ? formatCurrency(lead.totalAmount) : "₹0"}
-                        </td>
+                        {visibleColumns.totalAmount && (
+                          <td className="font-bold text-[var(--text-primary,#0F172A)]">
+                            {lead.totalAmount ? formatCurrency(lead.totalAmount) : "₹0"}
+                          </td>
+                        )}
 
                         {/* ADVANCE AMOUNT COLUMN */}
-                        <td className="font-semibold text-[var(--text-secondary,#64748B)]">
-                          {lead.advanceAmount ? formatCurrency(lead.advanceAmount) : "₹0"}
-                        </td>
+                        {visibleColumns.advanceAmount && (
+                          <td className="font-semibold text-[var(--text-secondary,#64748B)]">
+                            {lead.advanceAmount ? formatCurrency(lead.advanceAmount) : "₹0"}
+                          </td>
+                        )}
 
                         {/* ACTIONS COLUMN */}
                         <td className="text-right" onClick={(e) => e.stopPropagation()}>
@@ -1294,35 +1701,50 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
                     </div>
 
                     {/* Follow-Up Section Box */}
-                    <div
-                      onClick={(e) => { e.stopPropagation(); handleOpenLead(lead.id); }}
-                      className="mt-3 p-2.5 rounded-xl bg-[var(--bg-secondary,#F8FAFC)] dark:bg-[#0B1528] border border-[var(--border-color,#E2E8F0)] dark:border-[#1E293B] flex items-center justify-between gap-3 cursor-pointer hover:border-emerald-500/30 transition-colors"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <Calendar className="w-4 h-4 text-emerald-500 flex-shrink-0" />
-                        <div className="min-w-0">
-                          <div className="font-bold text-[11px] uppercase tracking-wider text-[var(--text-primary,#0F172A)] flex items-center gap-2 flex-wrap">
-                            <span>
-                              {lead.nextFollowUpAt
-                                ? new Date(lead.nextFollowUpAt).toLocaleDateString("en-IN", { month: "short", day: "numeric" })
-                                : "NO FOLLOW-UP"}
-                            </span>
-                            {lead.nextFollowUpType && (
-                              <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold uppercase">
-                                {lead.nextFollowUpType}
-                              </span>
-                            )}
+                    {(() => {
+                      const fu = formatFollowUpReadable(lead.nextFollowUpAt, lead.nextFollowUpType, lead.nextFollowUpNote);
+                      return fu.isScheduled ? (
+                        <div
+                          onClick={(e) => { e.stopPropagation(); handleOpenLead(lead.id); }}
+                          className={`mt-3 p-2.5 rounded-xl border flex items-center justify-between gap-3 cursor-pointer hover:border-blue-500/30 transition-colors ${fu.badgeClass}`}
+                          title={fu.fullTooltip}
+                          aria-label={fu.fullTooltip}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Calendar className="w-4 h-4 flex-shrink-0" />
+                            <div className="min-w-0">
+                              <div className="font-bold text-[11px] tracking-wider flex items-center gap-2 flex-wrap">
+                                <span>{fu.badgeText}</span>
+                                {lead.nextFollowUpType && (
+                                  <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 font-bold uppercase">
+                                    {lead.nextFollowUpType}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-[var(--text-secondary,#64748B)] truncate max-w-[200px] mt-0.5">
+                                {lead.nextFollowUpNote || fu.subText || "Scheduled"}
+                              </div>
+                            </div>
                           </div>
-                          <div className="text-[11px] text-[var(--text-secondary,#64748B)] truncate max-w-[200px] mt-0.5">
-                            {lead.nextFollowUpNote || "Not scheduled"}
+                          <div className="text-xs font-bold text-blue-400 flex items-center gap-1 flex-shrink-0">
+                            <span>Details</span>
+                            <ChevronRight className="w-3.5 h-3.5" />
                           </div>
                         </div>
-                      </div>
-                      <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 flex-shrink-0">
-                        <span>Details</span>
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </div>
-                    </div>
+                      ) : (
+                        <div className="mt-3 flex items-center justify-between pt-1">
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); handleOpenLead(lead.id, null, true); }}
+                            className="crm-schedule-followup-btn"
+                            title="Schedule follow-up"
+                          >
+                            <Calendar className="w-3.5 h-3.5 text-blue-400" />
+                            <span>Schedule follow-up</span>
+                          </button>
+                        </div>
+                      );
+                    })()}
 
                     {/* Mobile Touch Quick Action Bar (Call -> Save -> Chat -> Edit) */}
                     <div
@@ -1538,10 +1960,12 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
           leadId={selectedLeadId}
           followUpId={selectedFollowUpId}
           notificationId={selectedNotificationId}
+          initialSchedule={openWithSchedule}
           onClose={() => {
             setSelectedLeadId(null);
             setSelectedFollowUpId(null);
             setSelectedNotificationId(null);
+            setOpenWithSchedule(false);
             updateUrl({ leadId: null, followUpId: null, notificationId: null });
           }}
           onUpdated={() => fetchLeads()}
@@ -1549,6 +1973,7 @@ function LeadsWorkspaceContent({ identity }: LeadsWorkspaceProps) {
             setSelectedLeadId(null);
             setSelectedFollowUpId(null);
             setSelectedNotificationId(null);
+            setOpenWithSchedule(false);
             updateUrl({ leadId: null, followUpId: null, notificationId: null });
             setEditingLead(lead);
           }}

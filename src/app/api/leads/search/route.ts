@@ -21,6 +21,7 @@ export async function GET(request: NextRequest) {
   const assignedUserId = /^[0-9a-f-]{36}$/i.test(rawAssigned) ? rawAssigned : "";
   const scopeFilter = searchParams.get("scope") || searchParams.get("scopeFilter") || "";
   const statusFilter = searchParams.get("status") || "";
+  const quickView = (searchParams.get("quickView") || searchParams.get("view") || "all").toLowerCase();
   const dateFrom = searchParams.get("dateFrom") || searchParams.get("startDate") || "";
   const dateTo = searchParams.get("dateTo") || searchParams.get("endDate") || "";
 
@@ -123,22 +124,70 @@ export async function GET(request: NextRequest) {
     }
 
     if (dateFrom) {
-      whereClause += ` AND l.created_at >= $${paramIndex}`;
       const dFrom = new Date(dateFrom.length === 10 ? `${dateFrom}T00:00:00.000Z` : dateFrom);
-      params.push(isNaN(dFrom.getTime()) ? new Date(dateFrom).toISOString() : dFrom.toISOString());
+      if (isNaN(dFrom.getTime())) {
+        return Response.json({ error: "Invalid date", message: "Invalid From date." }, { status: 400 });
+      }
+      whereClause += ` AND l.created_at >= $${paramIndex}`;
+      params.push(dFrom.toISOString());
       paramIndex++;
     }
 
     if (dateTo) {
-      whereClause += ` AND l.created_at <= $${paramIndex}`;
-      // Treat end date as inclusive for the full day in reporting timezone
       const dTo = new Date(dateTo.length === 10 ? `${dateTo}T23:59:59.999Z` : dateTo);
-      params.push(isNaN(dTo.getTime()) ? new Date(dateTo).toISOString() : dTo.toISOString());
+      if (isNaN(dTo.getTime())) {
+        return Response.json({ error: "Invalid date", message: "Invalid To date." }, { status: 400 });
+      }
+      whereClause += ` AND l.created_at <= $${paramIndex}`;
+      params.push(dTo.toISOString());
       paramIndex++;
+    }
+
+    if (dateFrom && dateTo) {
+      const dFrom = new Date(dateFrom.length === 10 ? `${dateFrom}T00:00:00.000Z` : dateFrom);
+      const dTo = new Date(dateTo.length === 10 ? `${dateTo}T23:59:59.999Z` : dateTo);
+      if (dFrom > dTo) {
+        return Response.json(
+          { error: "Invalid date range", message: "From date cannot be after To date." },
+          { status: 400 }
+        );
+      }
     }
 
     const followUpOwnerFilter = identity.role === "SUPER_ADMIN" ? "1=1" : "f.owner_user_id = $1";
     const activityOwnerFilter = identity.role === "SUPER_ADMIN" ? "1=1" : "a.owner_user_id = $1";
+
+    // Save base whereClause before applying quickView filter so viewCounts reflect complete matching dataset
+    const baseWhereClause = whereClause;
+
+    // View counts across the complete matching dataset before quickView filter is applied
+    const viewCountsQuery = `
+      SELECT 
+        COUNT(*)::int as all_count,
+        COUNT(CASE WHEN next_fu.scheduled_at IS NOT NULL AND next_fu.scheduled_at < CURRENT_TIMESTAMP AND l.status NOT IN ('WON', 'LOST', 'CLOSED') THEN 1 END)::int as overdue_count,
+        COUNT(CASE WHEN next_fu.scheduled_at IS NOT NULL AND DATE(next_fu.scheduled_at AT TIME ZONE 'Asia/Kolkata') = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date AND l.status NOT IN ('WON', 'LOST', 'CLOSED') THEN 1 END)::int as due_today_count,
+        COUNT(CASE WHEN next_fu.scheduled_at IS NULL THEN 1 END)::int as no_followup_count
+      FROM leads l
+      LEFT JOIN LATERAL (
+        SELECT f.scheduled_at
+        FROM lead_follow_ups f
+        WHERE f.lead_id = l.id
+          AND ${followUpOwnerFilter}
+          AND f.status = 'SCHEDULED'
+        ORDER BY f.scheduled_at ASC
+        LIMIT 1
+      ) next_fu ON true
+      WHERE ${baseWhereClause}
+    `;
+
+    // Apply quickView filter to the dataset query
+    if (quickView === "overdue") {
+      whereClause += ` AND EXISTS (SELECT 1 FROM lead_follow_ups f WHERE f.lead_id = l.id AND ${followUpOwnerFilter} AND f.status = 'SCHEDULED' AND f.scheduled_at < CURRENT_TIMESTAMP) AND l.status NOT IN ('WON', 'LOST', 'CLOSED')`;
+    } else if (quickView === "due_today" || quickView === "today") {
+      whereClause += ` AND EXISTS (SELECT 1 FROM lead_follow_ups f WHERE f.lead_id = l.id AND ${followUpOwnerFilter} AND f.status = 'SCHEDULED' AND DATE(f.scheduled_at AT TIME ZONE 'Asia/Kolkata') = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date) AND l.status NOT IN ('WON', 'LOST', 'CLOSED')`;
+    } else if (quickView === "no_followup" || quickView === "none") {
+      whereClause += ` AND NOT EXISTS (SELECT 1 FROM lead_follow_ups f WHERE f.lead_id = l.id AND ${followUpOwnerFilter} AND f.status = 'SCHEDULED')`;
+    }
 
     // Execute queries for total count and KPI aggregates on filtered dataset before pagination
     const countQuery = `SELECT COUNT(*)::int as total FROM leads l WHERE ${whereClause}`;
@@ -174,7 +223,7 @@ export async function GET(request: NextRequest) {
       WHERE ${whereClause}
         AND ${followUpOwnerFilter}
         AND f.status = 'SCHEDULED'
-        AND DATE(f.scheduled_at) = CURRENT_DATE
+        AND DATE(f.scheduled_at AT TIME ZONE 'Asia/Kolkata') = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date
       GROUP BY DATE_TRUNC('hour', f.scheduled_at)
       ORDER BY "hour_bucket" ASC
     `;
@@ -195,13 +244,14 @@ export async function GET(request: NextRequest) {
       ORDER BY l.source ASC
     `;
 
-    const [countRes, kpiRes, timelineRes, dueTimelineRes, assigneeRes, sourceRes] = await Promise.all([
+    const [countRes, kpiRes, timelineRes, dueTimelineRes, assigneeRes, sourceRes, viewCountsRes] = await Promise.all([
       pool.query(countQuery, params),
       pool.query(kpiQuery, params),
       pool.query(timelineQuery, params),
       pool.query(dueQuery, params),
       pool.query(optionsQuery, accessFilter.params),
       pool.query(sourceQuery, accessFilter.params),
+      pool.query(viewCountsQuery, params),
     ]);
 
     const total = countRes.rows[0]?.total || 0;
@@ -289,9 +339,17 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    const quickViewCounts = {
+      all: viewCountsRes.rows[0]?.all_count || 0,
+      overdue: viewCountsRes.rows[0]?.overdue_count || 0,
+      dueToday: viewCountsRes.rows[0]?.due_today_count || 0,
+      noFollowup: viewCountsRes.rows[0]?.no_followup_count || 0,
+    };
+
     const kpis = {
       total,
       openPipeline: kpiRes.rows[0]?.open_pipeline || 0,
+      openPipelineValue: kpiRes.rows[0]?.expected_revenue || 0,
       wonLeads: kpiRes.rows[0]?.won_leads || 0,
       dueToday: dueTodayCount,
       expectedRevenue: kpiRes.rows[0]?.expected_revenue || 0,
@@ -333,6 +391,8 @@ export async function GET(request: NextRequest) {
       success: true,
       count: total,
       total: total,
+      quickViewCounts,
+      activeQuickView: quickView,
       accountId: identity.id,
       userId: identity.id,
       leads,

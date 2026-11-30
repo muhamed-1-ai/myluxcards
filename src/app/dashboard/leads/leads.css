@@ -45,6 +45,7 @@
 }
 
 .crm-header-title {
+  font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
   font-size: 28px;
   font-weight: 800;
   color: var(--text-primary, #0F172A);
@@ -2699,3 +2700,244 @@ body.dark-mode .add-lead-subhead,
         background-color: #141519 !important;
         border-color: #343740 !important;
       }
+
+/* ==========================================================================
+   ENHANCED CRM LEADS UX IMPROVEMENTS (Quick Views, Density, Badges, Sticky Header)
+   ========================================================================== */
+
+/* Quick Lead Views Segmented Bar */
+.crm-quick-views-container {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 0 6px 0;
+  scrollbar-width: none;
+}
+.crm-quick-views-container::-webkit-scrollbar {
+  display: none;
+}
+.crm-quick-view-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 9999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary, #94A3B8);
+  background: var(--surface, #14161F);
+  border: 1px solid var(--border-color, #262936);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+.crm-quick-view-btn:hover {
+  color: var(--text-primary, #F5F6F8);
+  border-color: rgba(59, 130, 246, 0.4);
+}
+.crm-quick-view-btn.active {
+  background: rgba(59, 130, 246, 0.12);
+  color: #38BDF8;
+  border-color: #38BDF8;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.18);
+}
+.crm-quick-view-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--border-color, #262936);
+  color: var(--text-primary, #F5F6F8);
+}
+.crm-quick-view-btn.active .crm-quick-view-count {
+  background: rgba(56, 189, 248, 0.2);
+  color: #38BDF8;
+}
+
+/* Schedule Follow-up Action Button */
+.crm-schedule-followup-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #60A5FA;
+  background: rgba(59, 130, 246, 0.08);
+  border: 1px dashed rgba(59, 130, 246, 0.35);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+.crm-schedule-followup-btn:hover {
+  background: rgba(59, 130, 246, 0.18);
+  border-color: #60A5FA;
+  color: #93C5FD;
+  transform: translateY(-1px);
+}
+
+/* Follow-up State Badges */
+.crm-followup-badge-overdue {
+  color: #F87171 !important;
+  background: rgba(239, 68, 68, 0.1) !important;
+  border: 1px solid rgba(239, 68, 68, 0.25) !important;
+}
+.crm-followup-badge-today {
+  color: #FBBF24 !important;
+  background: rgba(245, 158, 11, 0.1) !important;
+  border: 1px solid rgba(245, 158, 11, 0.25) !important;
+}
+.crm-followup-badge-tomorrow {
+  color: #60A5FA !important;
+  background: rgba(59, 130, 246, 0.1) !important;
+  border: 1px solid rgba(59, 130, 246, 0.25) !important;
+}
+.crm-followup-badge-future {
+  color: #94A3B8 !important;
+  background: rgba(148, 163, 184, 0.08) !important;
+  border: 1px solid rgba(148, 163, 184, 0.2) !important;
+}
+.crm-followup-badge-distant {
+  color: #F59E0B !important;
+  background: rgba(245, 158, 11, 0.12) !important;
+  border: 1px solid rgba(245, 158, 11, 0.35) !important;
+}
+
+/* Filter Chips Row */
+.crm-filter-chips-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 0 6px 0;
+}
+.crm-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-color, #262936);
+  color: var(--text-primary, #F5F6F8);
+}
+[data-theme="light"] .crm-filter-chip,
+body.light-mode .crm-filter-chip {
+  background: #F1F5F9;
+  border-color: #CBD5E1;
+  color: #0F172A;
+}
+.crm-filter-chip-remove {
+  background: transparent;
+  border: none;
+  color: var(--text-secondary, #94A3B8);
+  cursor: pointer;
+  display: inline-flex;
+  padding: 0;
+  transition: color 0.1s ease;
+}
+.crm-filter-chip-remove:hover {
+  color: #EF4444;
+}
+.crm-filter-clear-all-btn {
+  background: transparent;
+  border: none;
+  color: #F87171;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 4px;
+  transition: background-color 0.15s ease;
+}
+.crm-filter-clear-all-btn:hover {
+  background: rgba(239, 68, 68, 0.1);
+}
+
+/* Secondary Filters Panel */
+.crm-secondary-filters-box {
+  background: var(--surface, #14161F);
+  border: 1px solid var(--border-color, #262936);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+  animation: fadeIn 0.15s ease;
+}
+[data-theme="light"] .crm-secondary-filters-box,
+body.light-mode .crm-secondary-filters-box {
+  background: #F8FAFC;
+  border-color: #E2E8F0;
+}
+.crm-filter-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.crm-filter-field-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary, #94A3B8);
+}
+
+/* Density */
+.crm-table tr.crm-row-compact {
+  min-height: 44px;
+}
+.crm-table tr.crm-row-compact td {
+  padding: 8px 12px;
+  font-size: 12px;
+}
+.crm-table tr.crm-row-comfortable {
+  min-height: 58px;
+}
+.crm-table tr.crm-row-comfortable td {
+  padding: 14px 16px;
+  font-size: 13px;
+}
+
+/* Sticky Header inside scrolling container */
+.crm-table-scroll-container {
+  max-height: calc(100vh - 280px);
+  overflow-y: auto;
+  overflow-x: auto;
+  position: relative;
+}
+.crm-table-scroll-container thead th {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background-color: var(--surface, #14161F) !important;
+  box-shadow: 0 1px 0 var(--border-color, #262936);
+}
+[data-theme="light"] .crm-table-scroll-container thead th,
+body.light-mode .crm-table-scroll-container thead th {
+  background-color: #F8FAFC !important;
+  box-shadow: 0 1px 0 #E2E8F0;
+}
+
+/* Toolbar Control Badges and Dropdowns */
+.crm-filter-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 800;
+  background: #3B82F6;
+  color: #FFFFFF;
+  margin-left: 4px;
+}

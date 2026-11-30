@@ -1237,6 +1237,12 @@ export default function AddLeadDrawer({
                           placeholder="Select Date"
                         />
                       </div>
+                      {Boolean(formData.followUpDate && !isNaN(new Date(formData.followUpDate).getTime()) && new Date(formData.followUpDate).getFullYear() > 2035) && (
+                        <div style={{ color: "#F59E0B", fontSize: 12, marginTop: 4, display: "flex", alignItems: "center", gap: 4 }}>
+                          <span>⚠️</span>
+                          <span>Note: Follow-up is set far in the future ({new Date(formData.followUpDate).getFullYear()}).</span>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex flex-col gap-1.5">
